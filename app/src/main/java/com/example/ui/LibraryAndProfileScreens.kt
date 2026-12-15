@@ -323,6 +323,10 @@ fun ProfileScreen(
         }
 
         item {
+            ShareAppSection(modifier = Modifier.testTag("profile_share_app_section"))
+        }
+
+        item {
             OutlinedButton(
                 onClick = onOpenSettings,
                 modifier = Modifier.fillMaxWidth()

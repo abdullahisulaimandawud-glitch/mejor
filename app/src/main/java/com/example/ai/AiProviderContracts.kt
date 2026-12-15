@@ -46,7 +46,11 @@ data class SongComposition(
     val musicalKey: String,
     val instruments: List<String>,
     val lyrics: String,
-    val productionNotes: String
+    val productionNotes: String,
+    val styleTags: String = "$genre, $mood",
+    val chordProgression: List<String> = listOf("Am", "F", "C", "G"),
+    val vocalStyle: String = "Expressive Studio Lead",
+    val durationSec: Int = 36
 )
 
 data class SubtitleCue(
@@ -68,6 +72,39 @@ sealed interface RemoteRenderResult {
     data class Failed(val providerName: String, val message: String) : RemoteRenderResult
 }
 
+enum class GeminiChatCapability(
+    val label: String,
+    val badge: String,
+    val description: String
+) {
+    FAST_CHAT("Smart Chat", "Hausa + Vision", "Bilingual Hausa/English chat, vision & file Q&A"),
+    DEEP_THINKING("Deep Think", "Reasoning", "High-effort Gemini 4 Hydrogen step-by-step reasoning"),
+    WEB_SEARCH("Web Search", "Google Search", "Real-time answers grounded with Google Search sources"),
+    URL_CONTEXT("URL Reader", "Web Links", "Analyze & summarize pasted webpage URLs directly"),
+    CODE_EXECUTION("Code & Math", "Python Sandbox", "Write and run Python code & complex calculations"),
+    CREATE_IMAGE("Create Image", "Nano Banana", "Generate studio images & portraits inside chat"),
+    GENERATE_PDF("Generate PDF", "PDF Studio", "Draft a structured document & export a .pdf file")
+}
+
+data class GroundingSource(
+    val title: String,
+    val uri: String,
+    val domain: String
+)
+
+class ChatAttachment(
+    val fileName: String,
+    val mimeType: String,
+    val bytes: ByteArray
+)
+
+data class ChatStreamUpdate(
+    val textDelta: String = "",
+    val thoughtDelta: String = "",
+    val codeSnippet: String? = null,
+    val sources: List<GroundingSource> = emptyList()
+)
+
 interface ChatProviderAdapter {
     val providerName: String
     fun streamChatReply(
@@ -76,6 +113,15 @@ interface ChatProviderAdapter {
         attachedBitmap: Bitmap?,
         languageMode: LanguageMode
     ): Flow<String>
+
+    fun streamAdvancedChat(
+        history: List<Pair<String, String>>,
+        userMessage: String,
+        attachedBitmap: Bitmap?,
+        attachment: ChatAttachment?,
+        languageMode: LanguageMode,
+        capability: GeminiChatCapability
+    ): Flow<ChatStreamUpdate>
 }
 
 interface ImageProviderAdapter {

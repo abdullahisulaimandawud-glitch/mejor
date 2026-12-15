@@ -262,7 +262,7 @@ class StudioRepository(
         text: String,
         imageIncluded: Boolean,
         newTitleIfFirst: String? = null
-    ): Result<Unit> {
+    ): Result<String> {
         var path = "users/unknown/chatThreads/$threadId/messages"
         return try {
             val uid = requireUserId()
@@ -291,7 +291,7 @@ class StudioRepository(
             batch.set(msgRef, msgPayload)
             batch.update(threadRef, threadUpdates)
             batch.commit().await()
-            Result.success(Unit)
+            Result.success(msgRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

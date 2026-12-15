@@ -56,10 +56,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.ai.ProviderConnectionStatus
 import com.example.ai.RemoteRenderResult
@@ -134,8 +134,8 @@ fun VideoStudioScreen(
                     .clip(RoundedCornerShape(20.dp))
                     .border(1.dp, ElectricPurple.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_video_studio_banner),
+                AsyncImage(
+                    model = R.drawable.img_video_studio_banner,
                     contentDescription = "AI Video Studio",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

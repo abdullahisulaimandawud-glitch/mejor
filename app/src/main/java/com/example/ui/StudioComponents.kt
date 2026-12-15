@@ -1,5 +1,8 @@
 package com.example.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,23 +20,36 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ai.ProviderConnectionStatus
+import com.example.core.MediaExporter
 import com.example.ui.theme.AmberNotice
 import com.example.ui.theme.CrimsonContainer
 import com.example.ui.theme.CrimsonError
@@ -214,6 +230,149 @@ fun SectionTitle(
                 style = MaterialTheme.typography.bodySmall,
                 color = MutedSlate
             )
+        }
+    }
+}
+
+@Composable
+fun ShareAppSection(
+    modifier: Modifier = Modifier,
+    appUrl: String = "https://ais-pre-mmowc6cmflfe3dqi2rvg6d-1025041917571.europe-west2.run.app"
+) {
+    val context = LocalContext.current
+    var selectedLang by remember { mutableStateOf("Bilingual") }
+    var copiedNotice by remember { mutableStateOf(false) }
+
+    val inviteMessage = when (selectedLang) {
+        "Hausa" -> "Gwada HAUSA AI VIDEO GENERATOR! Yi hira da AI cikin harshen Hausa, kirkiri bidiyo, hotuna, da wakokin Afrobeats kyauta a nan: $appUrl"
+        "English" -> "Try HAUSA AI VIDEO GENERATOR! Create fluent Hausa & English AI chats, cinema video storyboards, images, photo edits, and Afrobeats music: $appUrl"
+        else -> "Gwada HAUSA AI VIDEO GENERATOR! Fluent Hausa & English AI Chat, Video Storyboards, Nano Banana Images & Afrobeats Music Studio: $appUrl"
+    }
+
+    StudioGlassCard(
+        modifier = modifier.fillMaxWidth(),
+        glowAccent = NeonMagenta
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Share Hausa AI Studio",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Raba wannan manhaja tare da abokai • Invite fellow creators",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CyberBlue
+                )
+            }
+            Surface(
+                color = NeonMagenta.copy(alpha = 0.2f),
+                shape = CircleShape,
+                modifier = Modifier.border(1.dp, NeonMagenta.copy(alpha = 0.55f), CircleShape)
+            ) {
+                Text(
+                    text = "Share App",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Bilingual", "Hausa", "English").forEach { lang ->
+                val active = selectedLang == lang
+                FilterChip(
+                    selected = active,
+                    onClick = {
+                        selectedLang = lang
+                        copiedNotice = false
+                    },
+                    label = { Text(lang) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ElectricPurple.copy(alpha = 0.3f),
+                        selectedLabelColor = Color.White,
+                        containerColor = MidnightBlue,
+                        labelColor = MutedSlate
+                    )
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Surface(
+            color = MidnightBlue.copy(alpha = 0.9f),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, StudioBorder.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+        ) {
+            Text(
+                text = inviteMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.9f),
+                modifier = Modifier.padding(12.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            GlowingPrimaryButton(
+                text = "Share App",
+                icon = Icons.Filled.Share,
+                onClick = {
+                    MediaExporter.shareText(
+                        context = context,
+                        text = inviteMessage,
+                        title = "HAUSA AI VIDEO GENERATOR"
+                    )
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("share_app_button")
+            )
+            OutlinedButton(
+                onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(
+                        ClipData.newPlainText("Hausa AI Studio Link", inviteMessage)
+                    )
+                    copiedNotice = true
+                },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .height(52.dp)
+                    .weight(1f)
+                    .testTag("copy_app_link_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ContentCopy,
+                    contentDescription = null,
+                    tint = if (copiedNotice) EmeraldConnected else CyberBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (copiedNotice) "Link Copied!" else "Copy Invite",
+                    color = if (copiedNotice) EmeraldConnected else CyberBlue,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 }

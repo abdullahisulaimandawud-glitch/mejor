@@ -18,16 +18,34 @@ import com.example.ai.SongComposition
 import com.example.ai.VeoVideoAdapter
 import com.example.ai.VideoEditPlan
 import com.example.ai.VideoProductionPlan
+import com.example.audio.StudioSynthEngine
 import com.example.core.MediaExporter
 import com.example.data.DownloadMediaType
 import com.example.data.ProjectCategory
 import com.example.data.StudioRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.File
+import java.util.UUID
+
+data class SunoTrackItem(
+    val id: String,
+    val title: String,
+    val styleTags: String,
+    val prompt: String,
+    val song: SongComposition,
+    val wavFile: File?,
+    val waveform: List<Float>,
+    val durationMs: Long,
+    val coverBitmap: Bitmap?,
+    val variationLabel: String,
+    val createdAtMs: Long
+)
 
 class VideoAndMusicViewModel(
     private val repository: StudioRepository,
@@ -54,6 +72,18 @@ class VideoAndMusicViewModel(
 
     private val _songState = MutableStateFlow<UiState<SongComposition?>>(UiState.Success(null))
     val songState: StateFlow<UiState<SongComposition?>> = _songState.asStateFlow()
+
+    private val _sunoTracks = MutableStateFlow<List<SunoTrackItem>>(emptyList())
+    val sunoTracks: StateFlow<List<SunoTrackItem>> = _sunoTracks.asStateFlow()
+
+    private val _selectedSunoTrackId = MutableStateFlow<String?>(null)
+    val selectedSunoTrackId: StateFlow<String?> = _selectedSunoTrackId.asStateFlow()
+
+    private val _isDraftingLyrics = MutableStateFlow(false)
+    val isDraftingLyrics: StateFlow<Boolean> = _isDraftingLyrics.asStateFlow()
+
+    private val _draftedLyrics = MutableStateFlow<String?>(null)
+    val draftedLyrics: StateFlow<String?> = _draftedLyrics.asStateFlow()
 
     private val _musicRenderResult = MutableStateFlow<RemoteRenderResult?>(null)
     val musicRenderResult: StateFlow<RemoteRenderResult?> = _musicRenderResult.asStateFlow()
@@ -228,6 +258,190 @@ class VideoAndMusicViewModel(
         }
     }
 
+    fun draftCustomLyrics(topic: String, styleTags: String, language: String) {
+        if (topic.isBlank()) {
+            _feedback.value = "Enter a song topic or title before drafting AI lyrics."
+            return
+        }
+        viewModelScope.launch {
+            _isDraftingLyrics.value = true
+            try {
+                val drafted = geminiAdapter.draftSongLyrics(
+                    topic = topic,
+                    styleTags = styleTags.ifBlank { "Afrobeats, Traditional Hausa" },
+                    language = language
+                )
+                _draftedLyrics.value = drafted
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _feedback.value = "Lyrics draft failed: ${e.localizedMessage ?: "Try again"}"
+            } finally {
+                _isDraftingLyrics.value = false
+            }
+        }
+    }
+
+    fun clearDraftedLyrics() {
+        _draftedLyrics.value = null
+    }
+
+    fun selectSunoTrack(trackId: String) {
+        _selectedSunoTrackId.value = trackId
+        _sunoTracks.value.firstOrNull { it.id == trackId }?.let {
+            _songState.value = UiState.Success(it.song)
+        }
+    }
+
+    fun createSunoTracks(
+        context: Context,
+        isCustomMode: Boolean,
+        prompt: String,
+        customLyrics: String,
+        customTitle: String,
+        styleTags: String,
+        genre: String,
+        mood: String,
+        language: String,
+        instrumentalOnly: Boolean
+    ) {
+        val effectivePrompt = if (isCustomMode) {
+            listOf(customTitle, styleTags, prompt, customLyrics.take(240)).filter { it.isNotBlank() }.joinToString(" • ")
+        } else {
+            prompt
+        }
+        if (effectivePrompt.isBlank()) {
+            _songState.value = UiState.Error(
+                if (isCustomMode) "Enter lyrics, title, or style tags first." else "Describe your song idea first."
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            _songState.value = UiState.Loading
+            _musicRenderResult.value = null
+            try {
+                val baseSong = geminiAdapter.generateSongComposition(
+                    prompt = effectivePrompt,
+                    genre = genre,
+                    mood = mood,
+                    language = language,
+                    instrumentalOnly = instrumentalOnly,
+                    customTitle = if (isCustomMode) customTitle.trim() else "",
+                    customLyrics = if (isCustomMode && !instrumentalOnly) customLyrics.trim() else "",
+                    styleTags = styleTags.trim()
+                )
+
+                val altSong = baseSong.copy(
+                    bpm = (baseSong.bpm + 4).coerceIn(74, 150),
+                    productionNotes = "Alternate Mix (v2): Brighter syncopated percussion, lifted octave lead & dynamic chorus drop. ${baseSong.productionNotes}"
+                )
+
+                val v1SynthJob = async { StudioSynthEngine.synthesizeTrack(context, baseSong, variationSeed = 1) }
+                val v2SynthJob = async { StudioSynthEngine.synthesizeTrack(context, altSong, variationSeed = 2) }
+                val coverJob = async {
+                    runCatching {
+                        imageAdapter.generateImage(
+                            prompt = "Square music album cover art for '${baseSong.title}', style: ${baseSong.styleTags}, vibrant neon cyber African aesthetic, ultra clean typography-free artwork",
+                            aspectRatio = "1:1",
+                            referenceBitmap = null,
+                            useProQuality = false
+                        )
+                    }.getOrNull()
+                }
+
+                val v1Audio = v1SynthJob.await()
+                val v2Audio = v2SynthJob.await()
+                val coverBmp = coverJob.await()
+                val now = System.currentTimeMillis()
+                val resolvedTags = baseSong.styleTags.ifBlank { "$genre, $mood" }
+
+                val trackV1 = SunoTrackItem(
+                    id = UUID.randomUUID().toString(),
+                    title = baseSong.title,
+                    styleTags = resolvedTags,
+                    prompt = effectivePrompt,
+                    song = baseSong.copy(durationSec = (v1Audio.durationMs / 1000L).toInt()),
+                    wavFile = v1Audio.wavFile,
+                    waveform = v1Audio.waveform,
+                    durationMs = v1Audio.durationMs,
+                    coverBitmap = coverBmp,
+                    variationLabel = "v1 • Studio Synth",
+                    createdAtMs = now
+                )
+                val trackV2 = SunoTrackItem(
+                    id = UUID.randomUUID().toString(),
+                    title = "${baseSong.title} (Alt Mix)",
+                    styleTags = resolvedTags,
+                    prompt = effectivePrompt,
+                    song = altSong.copy(durationSec = (v2Audio.durationMs / 1000L).toInt()),
+                    wavFile = v2Audio.wavFile,
+                    waveform = v2Audio.waveform,
+                    durationMs = v2Audio.durationMs,
+                    coverBitmap = coverBmp,
+                    variationLabel = "v2 • Alt Groove",
+                    createdAtMs = now + 1
+                )
+
+                _sunoTracks.value = listOf(trackV1, trackV2) + _sunoTracks.value
+                _selectedSunoTrackId.value = trackV1.id
+                _songState.value = UiState.Success(trackV1.song)
+            } catch (e: TimeoutCancellationException) {
+                _songState.value = UiState.Error("Song generation timed out. Please retry.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("VideoMusicVM", "Suno-style song creation failed", e)
+                _songState.value = UiState.Error(e.localizedMessage ?: "Failed to create song variations.")
+            }
+        }
+    }
+
+    fun exportSunoWav(context: Context, track: SunoTrackItem) {
+        val wavFile = track.wavFile
+        if (wavFile == null || !wavFile.exists()) {
+            _feedback.value = "Audio file is not ready yet."
+            return
+        }
+        viewModelScope.launch {
+            val res = MediaExporter.saveWavAudioToDevice(context, wavFile, track.title)
+            res.onSuccess { exported ->
+                repository.logDownload(
+                    fileName = exported.fileName,
+                    mediaType = DownloadMediaType.LYRICS,
+                    provider = "Hausa Studio Audio (WAV)",
+                    localUri = exported.uriString,
+                    sizeBytes = exported.sizeBytes
+                )
+                _feedback.value = "WAV audio saved to Downloads: ${exported.fileName}"
+            }.onFailure { err ->
+                _feedback.value = "Audio export failed: ${err.localizedMessage}"
+            }
+        }
+    }
+
+    fun saveSunoTrackProject(track: SunoTrackItem) {
+        viewModelScope.launch {
+            val s = track.song
+            val summary = buildString {
+                appendLine("${s.genre} • ${s.mood} • ${s.bpm} BPM • ${s.musicalKey}")
+                appendLine("Style: ${track.styleTags}")
+                appendLine("Chords: ${s.chordProgression.joinToString(" - ")}")
+                appendLine()
+                appendLine(s.lyrics)
+            }
+            repository.saveProject(
+                title = track.title,
+                category = ProjectCategory.MUSIC,
+                prompt = track.prompt,
+                outputSummary = summary.take(11500),
+                provider = "Hausa Suno Studio",
+                language = s.vocalStyle
+            )
+            _feedback.value = "Saved \"${track.title}\" to My Projects"
+        }
+    }
+
     fun submitExternalMusicRender(
         endpointUrl: String,
         prompt: String,
@@ -254,7 +468,9 @@ class VideoAndMusicViewModel(
                 appendLine("HAUSA AI MUSIC STUDIO")
                 appendLine("Title: ${song.title}")
                 appendLine("Genre: ${song.genre} | Mood: ${song.mood}")
+                appendLine("Style Tags: ${song.styleTags}")
                 appendLine("Tempo: ${song.bpm} BPM | Key: ${song.musicalKey}")
+                appendLine("Chords: ${song.chordProgression.joinToString(" - ")}")
                 appendLine("Instruments: ${song.instruments.joinToString(", ")}")
                 appendLine()
                 appendLine("=== LYRICS & ARRANGEMENT ===")

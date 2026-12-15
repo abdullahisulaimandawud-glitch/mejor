@@ -1,0 +1,6 @@
+{
+  "name": "Hausa AI Video Generator",
+  "description": "All-in-one Hausa and English AI creative studio featuring intelligent multimodal chat, image generation and photo editing, video and music provider studio adapters, and cloud-synced projects.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

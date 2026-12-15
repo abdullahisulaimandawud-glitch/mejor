@@ -1,6 +1,5 @@
 package com.example.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -48,11 +47,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.attemptAutoSignIn
 import com.example.core.onGoogleSignInClicked
@@ -99,8 +98,8 @@ fun AuthScreen(
             .fillMaxSize()
             .background(ObsidianBlack)
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_auth_backdrop),
+        AsyncImage(
+            model = R.drawable.img_auth_backdrop,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
@@ -141,8 +140,8 @@ fun AuthScreen(
                         .clip(RoundedCornerShape(24.dp))
                         .border(1.5.dp, Brush.linearGradient(listOf(ElectricPurple, CyberBlue)), RoundedCornerShape(24.dp))
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_app_icon_fg),
+                    AsyncImage(
+                        model = R.drawable.img_app_icon_fg,
                         contentDescription = "Hausa AI Video Generator emblem",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

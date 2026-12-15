@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -18,7 +19,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,15 +39,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -56,6 +66,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -75,6 +86,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -83,9 +95,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ai.ChatAttachment
+import com.example.ai.GeminiChatCapability
+import com.example.ai.GroundingSource
 import com.example.core.MediaExporter
 import com.example.data.ChatMessageDoc
 import com.example.data.LanguageMode
+import com.example.data.ProjectCategory
 import com.example.ui.theme.BrightViolet
 import com.example.ui.theme.CyberBlue
 import com.example.ui.theme.DeepIndigoSurface
@@ -100,6 +116,16 @@ import com.example.viewmodel.UiState
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+private fun capabilityIcon(cap: GeminiChatCapability): ImageVector = when (cap) {
+    GeminiChatCapability.FAST_CHAT -> Icons.Filled.AutoAwesome
+    GeminiChatCapability.DEEP_THINKING -> Icons.Filled.Psychology
+    GeminiChatCapability.WEB_SEARCH -> Icons.Filled.Search
+    GeminiChatCapability.URL_CONTEXT -> Icons.Filled.Language
+    GeminiChatCapability.CODE_EXECUTION -> Icons.Filled.Code
+    GeminiChatCapability.CREATE_IMAGE -> Icons.Filled.Image
+    GeminiChatCapability.GENERATE_PDF -> Icons.Filled.PictureAsPdf
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiChatScreen(
@@ -112,18 +138,25 @@ fun AiChatScreen(
     val activeThreadId by viewModel.activeThreadId.collectAsStateWithLifecycle()
     val messagesState by viewModel.messages.collectAsStateWithLifecycle()
     val streamingText by viewModel.streamingText.collectAsStateWithLifecycle()
+    val streamingThought by viewModel.streamingThought.collectAsStateWithLifecycle()
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
     val errorBanner by viewModel.errorBanner.collectAsStateWithLifecycle()
     val savedNotice by viewModel.savedNotice.collectAsStateWithLifecycle()
     val languageMode by viewModel.languageMode.collectAsStateWithLifecycle()
+    val capability by viewModel.capability.collectAsStateWithLifecycle()
+    val messageImages by viewModel.messageImages.collectAsStateWithLifecycle()
+    val messageSources by viewModel.messageSources.collectAsStateWithLifecycle()
+    val messageThoughts by viewModel.messageThoughts.collectAsStateWithLifecycle()
+    val messagePdfReadyIds by viewModel.messagePdfReadyIds.collectAsStateWithLifecycle()
+    val latestPdfExport by viewModel.latestPdfExport.collectAsStateWithLifecycle()
 
     var inputText by remember { mutableStateOf("") }
     var attachedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var attachedFile by remember { mutableStateOf<ChatAttachment?>(null) }
     var showHistorySheet by remember { mutableStateOf(false) }
     var isListening by remember { mutableStateOf(false) }
     var voiceStatus by remember { mutableStateOf<String?>(null) }
 
-    // TextToSpeech for natural voice playback
     var ttsReady by remember { mutableStateOf(false) }
     val tts = remember(context) {
         var instance: TextToSpeech? = null
@@ -225,6 +258,25 @@ fun AiChatScreen(
         }
     }
 
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val loaded = MediaExporter.readAttachmentFromUri(context, uri)
+                if (loaded != null) {
+                    if (loaded.mimeType.startsWith("image/")) {
+                        attachedBitmap = MediaExporter.decodeBitmapFromUri(context, uri, 1024)
+                    } else {
+                        attachedFile = loaded
+                    }
+                } else {
+                    voiceStatus = "Could not load selected file (limit 15 MB)."
+                }
+            }
+        }
+    }
+
     val listState = rememberLazyListState()
     val messagesList = (messagesState as? UiState.Success)?.data ?: emptyList()
 
@@ -235,13 +287,14 @@ fun AiChatScreen(
         }
     }
 
-    // Auto-speak new completed model messages if enabled
     var lastSpokenId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(messagesList.lastOrNull()?.id, autoSpeakReplies) {
         val last = messagesList.lastOrNull()
         if (autoSpeakReplies && last != null && last.role == "MODEL" && last.id != lastSpokenId) {
             lastSpokenId = last.id
-            speakText(last.text)
+            if (!last.imageIncluded) {
+                speakText(last.text)
+            }
         }
     }
 
@@ -263,12 +316,30 @@ fun AiChatScreen(
                     color = Color.White
                 )
                 Text(
-                    text = "Gemini 4 Hydrogen • Hausa, Pidgin & English",
+                    text = "${capability.badge} • Gemini 4 Hydrogen",
                     style = MaterialTheme.typography.bodySmall,
                     color = CyberBlue
                 )
             }
             Row {
+                if (messagesList.isNotEmpty()) {
+                    IconButton(
+                        onClick = {
+                            val fullBody = messagesList.joinToString("\n\n---\n\n") { m ->
+                                "${if (m.role == "USER") "CREATOR" else "HAUSA AI"}:\n${m.text}"
+                            }
+                            viewModel.exportMessageToPdf(
+                                context = context,
+                                title = "Hausa AI Conversation Export",
+                                bodyText = fullBody,
+                                baseName = "HausaAI_Chat_Export"
+                            )
+                        },
+                        modifier = Modifier.testTag("export_chat_pdf_button")
+                    ) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = "Export Chat as PDF", tint = NeonMagenta)
+                    }
+                }
                 IconButton(
                     onClick = { showHistorySheet = true },
                     modifier = Modifier.testTag("chat_history_button")
@@ -307,6 +378,45 @@ fun AiChatScreen(
             }
         }
 
+        // Gemini AI Capabilities Row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            GeminiChatCapability.entries.forEach { cap ->
+                val selected = capability == cap
+                FilterChip(
+                    selected = selected,
+                    onClick = { viewModel.setCapability(cap) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = capabilityIcon(cap),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = if (selected) Color.White else CyberBlue
+                        )
+                    },
+                    label = { Text(cap.label) },
+                    modifier = Modifier.testTag("cap_chip_${cap.name.lowercase()}"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = CyberBlue.copy(alpha = 0.28f),
+                        selectedLabelColor = Color.White,
+                        containerColor = MidnightBlue,
+                        labelColor = MutedSlate
+                    )
+                )
+            }
+        }
+
+        Text(
+            text = capability.description,
+            style = MaterialTheme.typography.labelSmall,
+            color = MutedSlate,
+            modifier = Modifier.padding(bottom = 4.dp)
+        )
+
         if (savedNotice != null) {
             Surface(
                 color = DeepPurpleContainer,
@@ -316,11 +426,24 @@ fun AiChatScreen(
                     .padding(vertical = 4.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(savedNotice.orEmpty(), style = MaterialTheme.typography.bodySmall, color = Color.White)
+                    Text(
+                        text = savedNotice.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White,
+                        modifier = Modifier.weight(1f)
+                    )
+                    val pdfExport = latestPdfExport
+                    if (pdfExport != null && savedNotice?.startsWith("Saved PDF:") == true) {
+                        TextButton(onClick = {
+                            MediaExporter.sharePdfUri(context, pdfExport.uriString, pdfExport.fileName)
+                        }) {
+                            Text("Share PDF", color = CyberBlue)
+                        }
+                    }
                     TextButton(onClick = { viewModel.clearNotices() }) { Text("OK") }
                 }
             }
@@ -347,13 +470,17 @@ fun AiChatScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(voiceStatus.orEmpty(), style = MaterialTheme.typography.bodySmall, color = CyberBlue)
+                    Text(voiceStatus.orEmpty(), style = MaterialTheme.typography.bodySmall, color = CyberBlue, modifier = Modifier.weight(1f))
                     if (isListening) {
                         IconButton(onClick = {
                             speechRecognizer?.stopListening()
                             isListening = false
                         }) {
                             Icon(Icons.Filled.Stop, contentDescription = "Stop listening", tint = NeonMagenta)
+                        }
+                    } else {
+                        IconButton(onClick = { voiceStatus = null }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Dismiss status", tint = MutedSlate)
                         }
                     }
                 }
@@ -373,24 +500,25 @@ fun AiChatScreen(
                 item {
                     StudioGlassCard(glowAccent = ElectricPurple) {
                         Text(
-                            text = "Sannu! Ni ne mataimakin ka na Hausa AI.",
+                            text = "Sannu! All Gemini AI Studio Capabilities Ready.",
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Ask anything in Hausa or English, attach a photo, speak with your mic, or pick a creative starter below:",
+                            text = "Pick any mode above (Deep Think, Google Search, URL Reader, Code & Math, Create Image, Generate PDF) or tap a starter:",
                             style = MaterialTheme.typography.bodySmall,
                             color = MutedSlate
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         val starters = listOf(
-                            "Rubuta min labarin fim na Kannywood mai ban sha'awa a Kano.",
-                            "Explain how AI video generation works in simple Hausa.",
-                            "Fassara 'Karin magana' 5 na Hausa zuwa Turanci da ma'anarsu.",
-                            "Write a cinematic Veo prompt featuring Northern Nigerian architecture at sunset."
+                            GeminiChatCapability.FAST_CHAT to "Rubuta min labarin fim na Kannywood mai ban sha'awa a Kano.",
+                            GeminiChatCapability.GENERATE_PDF to "Create a complete Hausa & English film production proposal PDF for a cultural drama in Kano.",
+                            GeminiChatCapability.CREATE_IMAGE to "Cinematic portrait of a Hausa royal horsemen Durbar festival in Kano at golden hour, ultra realistic",
+                            GeminiChatCapability.WEB_SEARCH to "What are the latest African tech and film AI developments this week?",
+                            GeminiChatCapability.CODE_EXECUTION to "Calculate monthly streaming revenue projections in Python for 50,000 viewers across 12 months."
                         )
-                        starters.forEach { starter ->
+                        starters.forEach { (starterCap, starterText) ->
                             Surface(
                                 color = MidnightBlue,
                                 shape = RoundedCornerShape(12.dp),
@@ -399,15 +527,35 @@ fun AiChatScreen(
                                     .padding(vertical = 4.dp)
                                     .border(1.dp, StudioBorder, RoundedCornerShape(12.dp))
                                     .clickable {
-                                        inputText = starter
+                                        viewModel.setCapability(starterCap)
+                                        inputText = starterText
                                     }
                             ) {
-                                Text(
-                                    text = starter,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = BrightViolet,
-                                    modifier = Modifier.padding(10.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = capabilityIcon(starterCap),
+                                        contentDescription = null,
+                                        tint = CyberBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = starterCap.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CyberBlue,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = starterText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = BrightViolet
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -419,11 +567,56 @@ fun AiChatScreen(
                     val idx = messagesList.indexOfFirst { it.id == msg.id }
                     if (idx > 0) messagesList[idx - 1].text else "Hausa AI Chat"
                 }
+                val inlineBitmap = messageImages[msg.id]
+                val sources = messageSources[msg.id].orEmpty()
+                val thought = messageThoughts[msg.id]
+                val isPdfHighlighted = msg.id in messagePdfReadyIds
+
                 ChatBubble(
                     message = msg,
+                    inlineBitmap = inlineBitmap,
+                    sources = sources,
+                    thoughtSummary = thought,
+                    isPdfModeReply = isPdfHighlighted,
                     onSpeak = { speakText(msg.text) },
-                    onSaveProject = { viewModel.saveMessageAsProject(prevUserPrompt, msg.text) },
-                    onShare = { MediaExporter.shareText(context, msg.text, "Hausa AI Chat") }
+                    onSaveProject = {
+                        viewModel.saveMessageAsProject(
+                            prompt = prevUserPrompt,
+                            reply = msg.text,
+                            category = if (inlineBitmap != null && msg.role == "MODEL") ProjectCategory.IMAGE else ProjectCategory.CHAT
+                        )
+                    },
+                    onExportPdf = {
+                        val title = msg.text.lineSequence().firstOrNull { it.isNotBlank() }?.take(60) ?: "Hausa AI Document"
+                        viewModel.exportMessageToPdf(
+                            context = context,
+                            title = title,
+                            bodyText = msg.text,
+                            baseName = title
+                        )
+                    },
+                    onSharePdf = {
+                        val title = msg.text.lineSequence().firstOrNull { it.isNotBlank() }?.take(60) ?: "Hausa AI Document"
+                        viewModel.exportMessageToPdf(
+                            context = context,
+                            title = title,
+                            bodyText = msg.text,
+                            baseName = title,
+                            shareAfter = true
+                        )
+                    },
+                    onSaveBitmap = { bmp ->
+                        viewModel.saveChatBitmapToDevice(context, bmp, prevUserPrompt)
+                    },
+                    onShareBitmap = { bmp ->
+                        MediaExporter.shareBitmap(context, bmp, "Hausa AI Studio Image")
+                    },
+                    onShareText = { MediaExporter.shareText(context, msg.text, "Hausa AI Chat") },
+                    onOpenSource = { url ->
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }
+                    }
                 )
             }
 
@@ -444,7 +637,19 @@ fun AiChatScreen(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Gemini is thinking...", style = MaterialTheme.typography.labelSmall, color = CyberBlue)
+                                Text(
+                                    text = "${capability.label} is running...",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyberBlue
+                                )
+                            }
+                            if (!streamingThought.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Reasoning: ${streamingThought.orEmpty().take(320)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MutedSlate
+                                )
                             }
                             if (!streamingText.isNullOrBlank()) {
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -456,29 +661,62 @@ fun AiChatScreen(
             }
         }
 
-        // Attached image preview
-        if (attachedBitmap != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .padding(bottom = 6.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(DeepIndigoSurface)
-                    .padding(6.dp)
+        // Attached image or document preview
+        if (attachedBitmap != null || attachedFile != null) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(bottom = 6.dp)
             ) {
-                Image(
-                    bitmap = attachedBitmap!!.asImageBitmap(),
-                    contentDescription = "Attached image",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Photo attached for Gemini Vision", style = MaterialTheme.typography.bodySmall, color = Color.White)
-                Spacer(modifier = Modifier.weight(1f))
-                IconButton(onClick = { attachedBitmap = null }) {
-                    Icon(Icons.Filled.Close, contentDescription = "Remove attachment", tint = MutedSlate)
+                if (attachedBitmap != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(DeepIndigoSurface)
+                            .padding(6.dp)
+                    ) {
+                        Image(
+                            bitmap = attachedBitmap!!.asImageBitmap(),
+                            contentDescription = "Attached image",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (capability == GeminiChatCapability.CREATE_IMAGE) "Reference photo for image creation" else "Photo attached for Gemini Vision",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { attachedBitmap = null }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Remove image", tint = MutedSlate)
+                        }
+                    }
+                }
+                if (attachedFile != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(DeepIndigoSurface)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Filled.AttachFile, contentDescription = null, tint = CyberBlue)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${attachedFile!!.fileName} (${attachedFile!!.bytes.size / 1024} KB)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { attachedFile = null }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Remove file", tint = MutedSlate)
+                        }
+                    }
                 }
             }
         }
@@ -504,6 +742,21 @@ fun AiChatScreen(
                     .testTag("chat_attach_photo_button")
             ) {
                 Icon(Icons.Filled.Image, contentDescription = "Attach Photo", tint = CyberBlue)
+            }
+
+            IconButton(
+                onClick = {
+                    documentPickerLauncher.launch(
+                        arrayOf("application/pdf", "audio/*", "text/*", "image/*")
+                    )
+                },
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(DeepIndigoSurface)
+                    .testTag("chat_attach_file_button")
+            ) {
+                Icon(Icons.Filled.AttachFile, contentDescription = "Attach PDF or Audio File", tint = BrightViolet)
             }
 
             IconButton(
@@ -537,10 +790,19 @@ fun AiChatScreen(
                 value = inputText,
                 onValueChange = { inputText = it },
                 placeholder = {
+                    val hint = when (capability) {
+                        GeminiChatCapability.CREATE_IMAGE -> "Describe the image to create..."
+                        GeminiChatCapability.GENERATE_PDF -> "Describe the PDF report or story..."
+                        GeminiChatCapability.URL_CONTEXT -> "Paste a URL + your question..."
+                        GeminiChatCapability.WEB_SEARCH -> "Ask for live web info..."
+                        else -> if (languageMode == LanguageMode.HAUSA) "Rubuta tambaya da Hausa..." else "Ask Gemini in Hausa or English..."
+                    }
                     Text(
-                        text = if (languageMode == LanguageMode.HAUSA) "Rubuta tambaya da Hausa..." else "Ask in Hausa or English...",
+                        text = hint,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedSlate
+                        color = MutedSlate,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 maxLines = 4,
@@ -562,11 +824,13 @@ fun AiChatScreen(
                 onClick = {
                     val toSend = inputText
                     val img = attachedBitmap
+                    val file = attachedFile
                     inputText = ""
                     attachedBitmap = null
-                    viewModel.sendMessage(toSend, img)
+                    attachedFile = null
+                    viewModel.sendMessage(toSend, img, file)
                 },
-                enabled = !isSending && (inputText.isNotBlank() || attachedBitmap != null),
+                enabled = !isSending && (inputText.isNotBlank() || attachedBitmap != null || attachedFile != null),
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
@@ -655,11 +919,22 @@ fun AiChatScreen(
 @Composable
 private fun ChatBubble(
     message: ChatMessageDoc,
+    inlineBitmap: Bitmap?,
+    sources: List<GroundingSource>,
+    thoughtSummary: String?,
+    isPdfModeReply: Boolean,
     onSpeak: () -> Unit,
     onSaveProject: () -> Unit,
-    onShare: () -> Unit
+    onExportPdf: () -> Unit,
+    onSharePdf: () -> Unit,
+    onSaveBitmap: (Bitmap) -> Unit,
+    onShareBitmap: (Bitmap) -> Unit,
+    onShareText: () -> Unit,
+    onOpenSource: (String) -> Unit
 ) {
     val isModel = message.role == "MODEL"
+    var showThought by remember(message.id) { mutableStateOf(false) }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isModel) Arrangement.Start else Arrangement.End
@@ -682,27 +957,149 @@ private fun ChatBubble(
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(
-                    text = if (isModel) "Hausa AI" else "You${if (message.imageIncluded) " + Photo" else ""}",
+                    text = if (isModel) "Hausa AI" else "You${if (message.imageIncluded) " + Media" else ""}",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (isModel) CyberBlue else BrightViolet,
                     fontWeight = FontWeight.Bold
                 )
+
+                if (!thoughtSummary.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (showThought) "Hide Gemini reasoning" else "View Gemini reasoning",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrightViolet,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { showThought = !showThought }
+                            .padding(vertical = 2.dp)
+                    )
+                    if (showThought) {
+                        Text(
+                            text = thoughtSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedSlate,
+                            modifier = Modifier
+                                .padding(vertical = 4.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MidnightBlue)
+                                .padding(8.dp)
+                        )
+                    }
+                }
+
+                if (inlineBitmap != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Image(
+                        bitmap = inlineBitmap.asImageBitmap(),
+                        contentDescription = "Chat image",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                    )
+                    if (isModel) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { onSaveBitmap(inlineBitmap) },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberBlue)
+                            ) {
+                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Save PNG", style = MaterialTheme.typography.labelMedium)
+                            }
+                            OutlinedButton(
+                                onClick = { onShareBitmap(inlineBitmap) },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = BrightViolet)
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Share", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = message.text,
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White
                 )
+
+                if (sources.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Grounded Sources:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyberBlue,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    sources.take(5).forEach { src ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MidnightBlue)
+                                .clickable { onOpenSource(src.uri) }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Filled.OpenInNew, contentDescription = null, tint = CyberBlue, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = src.title,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrightViolet,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (isModel && isPdfModeReply) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = MidnightBlue,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, NeonMagenta.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = NeonMagenta)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("PDF Document Ready", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                            }
+                            TextButton(onClick = onExportPdf) { Text("Download PDF", color = CyberBlue) }
+                            TextButton(onClick = onSharePdf) { Text("Share", color = BrightViolet) }
+                        }
+                    }
+                }
+
                 if (isModel) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(onClick = onSpeak, modifier = Modifier.size(34.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        IconButton(onClick = onSpeak, modifier = Modifier.size(36.dp)) {
                             Icon(Icons.Filled.VolumeUp, contentDescription = "Speak reply", tint = CyberBlue, modifier = Modifier.size(18.dp))
                         }
-                        IconButton(onClick = onSaveProject, modifier = Modifier.size(34.dp)) {
+                        IconButton(onClick = onExportPdf, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = "Save reply as PDF", tint = NeonMagenta, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = onSaveProject, modifier = Modifier.size(36.dp)) {
                             Icon(Icons.Filled.BookmarkAdd, contentDescription = "Save to Projects", tint = BrightViolet, modifier = Modifier.size(18.dp))
                         }
-                        IconButton(onClick = onShare, modifier = Modifier.size(34.dp)) {
+                        IconButton(onClick = onShareText, modifier = Modifier.size(36.dp)) {
                             Icon(Icons.Filled.Share, contentDescription = "Share reply", tint = MutedSlate, modifier = Modifier.size(18.dp))
                         }
                     }

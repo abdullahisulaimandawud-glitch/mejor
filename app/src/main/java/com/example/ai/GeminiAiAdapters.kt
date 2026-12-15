@@ -7,6 +7,8 @@ import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.AspectRatio
+import com.google.firebase.ai.type.CodeExecutionResultPart
+import com.google.firebase.ai.type.ExecutableCodePart
 import com.google.firebase.ai.type.ImageConfig
 import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.QuotaExceededException
@@ -15,6 +17,7 @@ import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -24,6 +27,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
@@ -66,19 +70,28 @@ class GeminiChatAdapter : ChatProviderAdapter {
             You are the intelligent creative AI assistant inside HAUSA AI VIDEO GENERATOR.
             - You speak and understand fluent standard Hausa (including Nigerian Hausa idioms, proverbs/karin magana, respectful greetings like Sannu, Barka da zuwa, Ina kwana, and Kannywood film/music culture), as well as English and Nigerian Pidgin.
             - Match the user's requested language mode, or respond naturally in Hausa when greeted in Hausa.
-            - Help creators write compelling video scripts, film prompts, stories, song lyrics, educational explanations, and visual concepts.
+            - Help creators write compelling video scripts, film prompts, stories, song lyrics, educational explanations, code/math analysis, web research, PDF documents, and visual concepts.
             - Keep answers clear, creative, accurate, and grounded in reality.
             """.trimIndent()
         )
     }
 
-    private fun buildChatModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+    private fun buildChatModel(
+        modelName: String,
+        level: ThinkingLevel,
+        includeThoughts: Boolean = false,
+        tools: List<Tool>? = null
+    ): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
             systemInstruction = systemPrompt,
+            tools = tools,
             generationConfig = generationConfig {
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = level
+                    if (includeThoughts) {
+                        this.includeThoughts = true
+                    }
                 }
             }
         )
@@ -87,8 +100,34 @@ class GeminiChatAdapter : ChatProviderAdapter {
         buildChatModel("gemini-4-hydrogen", ThinkingLevel.LOW)
     }
 
+    private val deepThinkingModel by lazy {
+        buildChatModel("gemini-4-hydrogen", ThinkingLevel.HIGH, includeThoughts = true)
+    }
+
+    private val searchChatModel by lazy {
+        buildChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, tools = listOf(Tool.googleSearch()))
+    }
+
+    private val urlContextChatModel by lazy {
+        buildChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, tools = listOf(Tool.urlContext()))
+    }
+
+    private val codeExecutionChatModel by lazy {
+        buildChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, tools = listOf(Tool.codeExecution()))
+    }
+
     private val fallbackChatModel by lazy {
         buildChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+    }
+
+    private fun selectPrimaryModel(capability: GeminiChatCapability): GenerativeModel = when (capability) {
+        GeminiChatCapability.DEEP_THINKING -> deepThinkingModel
+        GeminiChatCapability.WEB_SEARCH -> searchChatModel
+        GeminiChatCapability.URL_CONTEXT -> urlContextChatModel
+        GeminiChatCapability.CODE_EXECUTION -> codeExecutionChatModel
+        GeminiChatCapability.FAST_CHAT,
+        GeminiChatCapability.CREATE_IMAGE,
+        GeminiChatCapability.GENERATE_PDF -> primaryChatModel
     }
 
     private suspend fun <T> runWithFallback(
@@ -115,12 +154,42 @@ class GeminiChatAdapter : ChatProviderAdapter {
         userMessage: String,
         attachedBitmap: Bitmap?,
         languageMode: LanguageMode
-    ): Flow<String> = flow {
+    ): Flow<String> = streamAdvancedChat(
+        history = history,
+        userMessage = userMessage,
+        attachedBitmap = attachedBitmap,
+        attachment = null,
+        languageMode = languageMode,
+        capability = GeminiChatCapability.FAST_CHAT
+    ).mapNotNull { it.textDelta.takeIf { d -> d.isNotEmpty() } }
+
+    override fun streamAdvancedChat(
+        history: List<Pair<String, String>>,
+        userMessage: String,
+        attachedBitmap: Bitmap?,
+        attachment: ChatAttachment?,
+        languageMode: LanguageMode,
+        capability: GeminiChatCapability
+    ): Flow<ChatStreamUpdate> = flow {
         val langInstruction = when (languageMode) {
             LanguageMode.HAUSA -> "Respond in fluent, natural Nigerian Hausa."
             LanguageMode.ENGLISH -> "Respond in clear, natural English."
             LanguageMode.BILINGUAL -> "Respond naturally matching the user's language (Hausa or English), and provide helpful bilingual clarity when useful."
         }
+        val modeGuide = when (capability) {
+            GeminiChatCapability.GENERATE_PDF ->
+                "Format the response as a clean, publication-ready document suitable for PDF export: start with a clear Title on line 1, followed by structured sections and concise headings (avoid raw markdown clutter)."
+            GeminiChatCapability.DEEP_THINKING ->
+                "Think deeply and provide a thorough, well-reasoned answer."
+            GeminiChatCapability.WEB_SEARCH ->
+                "Use Google Search grounding for accurate, up-to-date facts."
+            GeminiChatCapability.URL_CONTEXT ->
+                "Read and synthesize the referenced webpage URL(s) thoroughly."
+            GeminiChatCapability.CODE_EXECUTION ->
+                "Use Python code execution whenever helpful to compute exact answers or verify results."
+            else -> ""
+        }
+
         val mappedHistory = history.takeLast(14).map { (role, msg) ->
             content(if (role == "MODEL") "model" else "user") { text(msg) }
         }
@@ -129,31 +198,70 @@ class GeminiChatAdapter : ChatProviderAdapter {
             if (attachedBitmap != null) {
                 image(attachedBitmap)
             }
-            text("[$langInstruction]\n$userMessage")
+            if (attachment != null) {
+                inlineData(attachment.bytes, attachment.mimeType)
+            }
+            val directive = listOfNotNull(langInstruction, modeGuide.takeIf { it.isNotBlank() }).joinToString(" ")
+            text("[$directive]\n$userMessage")
         }
 
+        val selectedPrimary = selectPrimaryModel(capability)
+        val timeoutMs = if (capability == GeminiChatCapability.DEEP_THINKING) 45_000L else PRIMARY_TIMEOUT_MS
+
         var emittedAny = false
-        try {
-            withTimeout(PRIMARY_TIMEOUT_MS) {
-                val chat = primaryChatModel.startChat(history = mappedHistory)
-                chat.sendMessageStream(inputContent).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        emittedAny = true
-                        emit(delta)
+        suspend fun collectStream(model: GenerativeModel) {
+            val chat = model.startChat(history = mappedHistory)
+            chat.sendMessageStream(inputContent).collect { chunk ->
+                val textDelta = chunk.text.orEmpty()
+                val thoughtDelta = chunk.thoughtSummary.orEmpty()
+                val candidate = chunk.candidates.firstOrNull()
+
+                val codeParts = candidate?.content?.parts.orEmpty().mapNotNull { part ->
+                    when (part) {
+                        is ExecutableCodePart -> "\n\n[${part.language.uppercase()} CODE]\n${part.code}\n"
+                        is CodeExecutionResultPart -> "\n[EXECUTION RESULT (${part.outcome})]\n${part.output}\n"
+                        else -> null
                     }
+                }.joinToString("")
+
+                val sources = candidate?.groundingMetadata?.groundingChunks.orEmpty()
+                    .mapNotNull { it.web }
+                    .map { web ->
+                        val safeUri = web.uri.orEmpty()
+                        val safeDomain = web.domain.orEmpty()
+                        val safeTitle = web.title.orEmpty().ifBlank { safeDomain.ifBlank { safeUri } }
+                        GroundingSource(
+                            title = safeTitle,
+                            uri = safeUri,
+                            domain = safeDomain
+                        )
+                    }
+                    .filter { it.uri.isNotBlank() }
+
+                if (textDelta.isNotEmpty() || thoughtDelta.isNotEmpty() || codeParts.isNotEmpty() || sources.isNotEmpty()) {
+                    emittedAny = true
+                    emit(
+                        ChatStreamUpdate(
+                            textDelta = textDelta,
+                            thoughtDelta = thoughtDelta,
+                            codeSnippet = codeParts.takeIf { it.isNotEmpty() },
+                            sources = sources
+                        )
+                    )
                 }
+            }
+        }
+
+        try {
+            withTimeout(timeoutMs) {
+                collectStream(selectedPrimary)
             }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             if (emittedAny) throw e
             Log.w(TAG, "Streaming timed out before first token; retrying fallback", e)
             withTimeout(FALLBACK_TIMEOUT_MS) {
-                val chat = fallbackChatModel.startChat(history = mappedHistory)
-                chat.sendMessageStream(inputContent).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) emit(delta)
-                }
+                collectStream(fallbackChatModel)
             }
         } catch (e: CancellationException) {
             throw e
@@ -161,11 +269,7 @@ class GeminiChatAdapter : ChatProviderAdapter {
             if (emittedAny || !isTransientAiFailure(e)) throw e
             Log.w(TAG, "Streaming failed transiently before output; retrying fallback", e)
             withTimeout(FALLBACK_TIMEOUT_MS) {
-                val chat = fallbackChatModel.startChat(history = mappedHistory)
-                chat.sendMessageStream(inputContent).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) emit(delta)
-                }
+                collectStream(fallbackChatModel)
             }
         }
     }
@@ -256,14 +360,17 @@ class GeminiChatAdapter : ChatProviderAdapter {
         )
     }
 
-    // Structured Music & Lyrics Composition
+    // Structured Music & Lyrics Composition (Suno-style arrangement)
     private val songSchema = Schema.obj(
         properties = mapOf(
             "title" to Schema.string("Song title"),
-            "bpm" to Schema.integer("Tempo in BPM"),
-            "musicalKey" to Schema.string("Musical key, e.g., A Minor"),
+            "bpm" to Schema.integer("Tempo in BPM between 72 and 148"),
+            "musicalKey" to Schema.string("Musical key, e.g., A Minor, C Major, D Minor"),
+            "styleTags" to Schema.string("Comma-separated music style tags, e.g. Afrobeats, Kalangu, Warm Synth, Male Vocal"),
+            "vocalStyle" to Schema.string("Vocal delivery style, e.g., Soulful Hausa Baritone, Energetic Afrobeats Hook"),
+            "chordProgression" to Schema.array(Schema.string(), "4 chord symbols for the main progression, e.g. Am, F, C, G"),
             "instruments" to Schema.array(Schema.string(), "List of instruments including traditional and modern"),
-            "lyrics" to Schema.string("Full structured song lyrics with Verse, Chorus, Bridge"),
+            "lyrics" to Schema.string("Full structured song lyrics with [Intro], [Verse 1], [Chorus], [Verse 2], [Bridge], [Outro]"),
             "productionNotes" to Schema.string("Vocal delivery, groove, and mixing arrangement notes")
         )
     )
@@ -287,17 +394,32 @@ class GeminiChatAdapter : ChatProviderAdapter {
         genre: String,
         mood: String,
         language: String,
-        instrumentalOnly: Boolean
+        instrumentalOnly: Boolean,
+        customTitle: String = "",
+        customLyrics: String = "",
+        styleTags: String = ""
     ): SongComposition {
-        val fullPrompt = """
-            Compose a complete studio music arrangement.
-            Genre: $genre
-            Mood: $mood
-            Language: $language
-            Instrumental Only: $instrumentalOnly
-            Theme/Prompt: $prompt
-            ${if (instrumentalOnly) "Provide structured instrumental section cues in the lyrics field instead of sung words." else "Write authentic, poetic, rhythmic lyrics suitable for singing in $language."}
-        """.trimIndent()
+        val effectiveStyle = styleTags.ifBlank { "$genre, $mood" }
+        val fullPrompt = buildString {
+            appendLine("Compose a complete Suno-grade studio music arrangement.")
+            appendLine("Genre & Style Tags: $effectiveStyle")
+            appendLine("Mood: $mood")
+            appendLine("Language: $language")
+            appendLine("Instrumental Only: $instrumentalOnly")
+            if (customTitle.isNotBlank()) {
+                appendLine("Use Song Title: $customTitle")
+            }
+            if (customLyrics.isNotBlank() && !instrumentalOnly) {
+                appendLine("Preserve and musically structure these user-written lyrics with [Verse]/[Chorus] cues:")
+                appendLine(customLyrics)
+            } else if (instrumentalOnly) {
+                appendLine("Provide structured instrumental section cues ([Intro Groove], [Kalangu Solo], [Main Drop], [Outro]) in the lyrics field instead of sung words.")
+            } else {
+                appendLine("Write authentic, catchy, rhythmic song lyrics with [Intro], [Verse 1], [Chorus], [Verse 2], [Bridge], [Outro] tags in $language.")
+            }
+            appendLine("Theme/Prompt: $prompt")
+            appendLine("Provide a realistic 4-chord progression like [\"Am\", \"F\", \"C\", \"G\"] matching the musicalKey.")
+        }
 
         val jsonStr = runWithFallback(primarySongModel, fallbackSongModel) { model ->
             val buf = StringBuilder()
@@ -308,18 +430,55 @@ class GeminiChatAdapter : ChatProviderAdapter {
         }
 
         val json = JSONObject(jsonStr)
-        val instArr = json.getJSONArray("instruments")
-        val instruments = (0 until instArr.length()).map { instArr.getString(it) }
+        val instArr = json.optJSONArray("instruments")
+        val instruments = if (instArr != null) {
+            (0 until instArr.length()).map { instArr.getString(it) }
+        } else {
+            listOf("Kalangu Talking Drum", "Afrobeats Percussion", "Warm Synth Bass", "Lead Keys")
+        }
+        val chordArr = json.optJSONArray("chordProgression")
+        val chords = if (chordArr != null && chordArr.length() > 0) {
+            (0 until chordArr.length()).map { chordArr.getString(it) }
+        } else {
+            listOf("Am", "F", "C", "G")
+        }
+        val bpmVal = json.optInt("bpm", 104).coerceIn(72, 150)
         return SongComposition(
-            title = json.optString("title", "Hausa Studio Track"),
+            title = customTitle.ifBlank { json.optString("title", "Hausa Studio Track") },
             genre = genre,
             mood = mood,
-            bpm = json.optInt("bpm", 104),
-            musicalKey = json.optString("musicalKey", "C Minor"),
+            bpm = bpmVal,
+            musicalKey = json.optString("musicalKey", "A Minor"),
             instruments = instruments,
-            lyrics = json.optString("lyrics", ""),
-            productionNotes = json.optString("productionNotes", "")
+            lyrics = if (customLyrics.isNotBlank() && !instrumentalOnly) customLyrics else json.optString("lyrics", ""),
+            productionNotes = json.optString("productionNotes", ""),
+            styleTags = json.optString("styleTags", effectiveStyle).ifBlank { effectiveStyle },
+            chordProgression = chords,
+            vocalStyle = json.optString("vocalStyle", if (instrumentalOnly) "Instrumental" else "Expressive Lead Vocal"),
+            durationSec = 36
         )
+    }
+
+    suspend fun draftSongLyrics(
+        topic: String,
+        styleTags: String,
+        language: String
+    ): String {
+        val lyricPrompt = """
+            Write catchy, authentic, rhythmic song lyrics formatted for an AI music studio.
+            Include clear section tags: [Intro], [Verse 1], [Chorus], [Verse 2], [Bridge], [Outro].
+            Style/Genre: $styleTags
+            Language: $language
+            Topic/Story: $topic
+            Return ONLY the formatted lyrics with section tags (no preamble).
+        """.trimIndent()
+        return runWithFallback(primaryChatModel, fallbackChatModel) { model ->
+            val buf = StringBuilder()
+            model.generateContentStream(lyricPrompt).collect { chunk ->
+                buf.append(chunk.text.orEmpty())
+            }
+            buf.toString().trim()
+        }
     }
 
     // Structured Video Edit Subtitle & Sound Cue Plan

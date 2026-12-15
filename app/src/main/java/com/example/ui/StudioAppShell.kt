@@ -111,7 +111,7 @@ fun StudioAppShell(
     )
     val chatVm: ChatViewModel = viewModel(
         key = "chat_$uid",
-        factory = ChatViewModel.provideFactory(repository, geminiAdapter, uid)
+        factory = ChatViewModel.provideFactory(repository, geminiAdapter, imageAdapter, uid)
     )
     val imagePhotoVm: ImageAndPhotoViewModel = viewModel(
         key = "img_$uid",

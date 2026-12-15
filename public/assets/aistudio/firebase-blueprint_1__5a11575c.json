@@ -1,0 +1,103 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user studio profile and language preferences",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "email": { "type": "string", "description": "Optional user email address" },
+        "photoUrl": { "type": "string", "description": "Optional profile photo URL" },
+        "preferredLanguage": { "type": "string", "enum": ["HAUSA", "ENGLISH", "BILINGUAL"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "preferredLanguage", "createdAt", "updatedAt"]
+    },
+    "CreativeProject": {
+      "title": "CreativeProject",
+      "description": "Saved creative studio project across chat, video, image, photo edit, or music",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "title": { "type": "string", "description": "Project title" },
+        "category": { "type": "string", "enum": ["CHAT", "VIDEO_SCRIPT", "IMAGE", "PHOTO_EDIT", "MUSIC"] },
+        "prompt": { "type": "string", "description": "User creative prompt" },
+        "outputSummary": { "type": "string", "description": "Generated script, lyrics, or summary" },
+        "provider": { "type": "string", "description": "AI provider adapter used" },
+        "aspectRatio": { "type": "string", "description": "Optional aspect ratio metadata" },
+        "language": { "type": "string", "description": "Optional language tag" },
+        "localFileUri": { "type": "string", "description": "Optional local device media URI" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "title", "category", "prompt", "outputSummary", "provider", "createdAt", "updatedAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "AI Assistant conversation thread",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "title": { "type": "string", "description": "Conversation title" },
+        "languageMode": { "type": "string", "enum": ["HAUSA", "ENGLISH", "BILINGUAL"] },
+        "lastMessagePreview": { "type": "string", "description": "Short preview of latest message" },
+        "messageCount": { "type": "integer", "description": "Count of messages in thread" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "title", "languageMode", "lastMessagePreview", "messageCount", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Single message inside an AI Chat thread",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "role": { "type": "string", "enum": ["USER", "MODEL"] },
+        "text": { "type": "string", "description": "Message body" },
+        "imageIncluded": { "type": "boolean", "description": "Whether a visual attachment was included" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "role", "text", "imageIncluded", "createdAt"]
+    },
+    "DownloadRecord": {
+      "title": "DownloadRecord",
+      "description": "Log of exported or downloaded assets generated in the studio",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "fileName": { "type": "string", "description": "Exported file name" },
+        "mediaType": { "type": "string", "enum": ["IMAGE", "SCRIPT", "LYRICS", "VIDEO_SPEC"] },
+        "provider": { "type": "string", "description": "AI provider adapter" },
+        "localUri": { "type": "string", "description": "Device URI for exported asset" },
+        "sizeBytes": { "type": "integer", "description": "File size in bytes" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "fileName", "mediaType", "provider", "localUri", "sizeBytes", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile documents"
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/CreativeProject" },
+      "description": "User creative studio projects"
+    },
+    "/users/{userId}/chatThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "User AI chat conversation threads"
+    },
+    "/users/{userId}/chatThreads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages belonging to a user AI chat thread"
+    },
+    "/users/{userId}/downloads/{downloadId}": {
+      "schema": { "$ref": "#/entities/DownloadRecord" },
+      "description": "User exported and downloaded assets history"
+    }
+  }
+}

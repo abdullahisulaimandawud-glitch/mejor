@@ -1,6 +1,5 @@
 package com.example.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,10 +43,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.ai.ProviderStatusCard
 import com.example.data.CreativeProject
@@ -169,8 +168,8 @@ fun DashboardScreen(
                         RoundedCornerShape(24.dp)
                     )
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_hero_studio),
+                AsyncImage(
+                    model = R.drawable.img_hero_studio,
                     contentDescription = "Hausa AI Video Generator Studio Banner",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -490,6 +489,18 @@ fun DashboardScreen(
                     }
                 }
             }
+        }
+
+        // Share App Section
+        item {
+            SectionTitle(
+                title = "Share With Creators",
+                subtitle = "Invite friends to try Hausa AI chat, video, images & music"
+            )
+        }
+
+        item {
+            ShareAppSection(modifier = Modifier.testTag("dashboard_share_app_section"))
         }
     }
 }

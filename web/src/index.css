@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Space Grotesk", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --color-obsidian: #06070e;
+  --color-midnight: #0c1226;
+  --color-indigo-surface: #131b38;
+  --color-electric-purple: #9353ff;
+  --color-neon-magenta: #e845d4;
+  --color-neon-cyan: #38bdf8;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #06070e;
+    color: #f3f6ff;
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    min-height: 100%;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: "Space Grotesk", system-ui, -apple-system, sans-serif;
+  }
+}
+
+/* Custom studio scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #06070e;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(147, 83, 255, 0.35);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(56, 189, 248, 0.55);
+}
+
+.studio-glow-border {
+  box-shadow:
+    0 0 0 1px rgba(147, 83, 255, 0.28),
+    0 12px 40px -16px rgba(147, 83, 255, 0.45);
+}
+
+.studio-neon-radial {
+  background:
+    radial-gradient(circle at 12% 8%, rgba(147, 83, 255, 0.22), transparent 42%),
+    radial-gradient(circle at 88% 12%, rgba(56, 189, 248, 0.16), transparent 38%),
+    radial-gradient(circle at 50% 95%, rgba(232, 69, 212, 0.12), transparent 45%),
+    #06070e;
+}
